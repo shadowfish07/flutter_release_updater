@@ -21,7 +21,13 @@ rootProject.allprojects {
 }
 
 apply plugin: "com.android.library"
-apply plugin: "kotlin-android"
+
+def agpMajorVersion = com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION
+    .tokenize('.')[0]
+    .toInteger()
+if (agpMajorVersion < 9) {
+    apply plugin: "kotlin-android"
+}
 
 android {
     namespace = "me.zqydev.flutter_release_updater"
@@ -32,12 +38,21 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
+    if (agpMajorVersion >= 9) {
+        sourceSets {
+            main.java.srcDirs += "src/main/kotlin"
+            test.java.srcDirs += "src/test/kotlin"
+        }
     }
 
     defaultConfig {
         minSdk = 24
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
 
