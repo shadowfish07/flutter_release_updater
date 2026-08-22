@@ -40,7 +40,7 @@ dependencies:
   flutter_release_updater:
     git:
       url: https://github.com/shadowfish07/flutter_release_updater.git
-      ref: <commit-or-tag>
+      ref: v0.1.0
 ```
 
 Create and start the controller once near application startup:
