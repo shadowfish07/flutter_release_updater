@@ -24,7 +24,23 @@ enum UpdateStatus {
   failed,
 }
 
-final class UpdateController extends ChangeNotifier {
+abstract interface class ReleaseUpdater implements Listenable {
+  String get installedVersion;
+  UpdateStatus get status;
+  AppUpdate? get availableUpdate;
+  DateTime? get lastCheckAt;
+  String get errorMessage;
+  double? get downloadProgress;
+  bool get isBusy;
+
+  Future<void> start();
+  Future<void> checkIfDue();
+  Future<void> checkNow();
+  Future<void> downloadAndInstall();
+  void dispose();
+}
+
+final class UpdateController extends ChangeNotifier implements ReleaseUpdater {
   UpdateController({
     required this.installedVersion,
     required ReleaseService releaseService,
@@ -93,6 +109,7 @@ final class UpdateController extends ChangeNotifier {
     ).._ownedClients = [releaseClient, downloadClient];
   }
 
+  @override
   final String installedVersion;
   final String cacheKeyPrefix;
   final String downloadUserAgent;
@@ -117,14 +134,21 @@ final class UpdateController extends ChangeNotifier {
   String get _lastCheckKey => '$cacheKeyPrefix.lastCheckAt';
   String get _cachedUpdateKey => '$cacheKeyPrefix.available';
 
+  @override
   UpdateStatus get status => _status;
+  @override
   AppUpdate? get availableUpdate => _availableUpdate;
+  @override
   DateTime? get lastCheckAt => _lastCheckAt;
+  @override
   String get errorMessage => _errorMessage;
+  @override
   double? get downloadProgress => _downloadProgress;
+  @override
   bool get isBusy =>
       _status == UpdateStatus.checking || _status == UpdateStatus.downloading;
 
+  @override
   Future<void> start() async {
     if (_started || _disposed) return;
     _started = true;
@@ -133,6 +157,7 @@ final class UpdateController extends ChangeNotifier {
     await checkIfDue();
   }
 
+  @override
   Future<void> checkIfDue() async {
     final lastCheckAt = _lastCheckAt;
     if (lastCheckAt != null && _now().difference(lastCheckAt) < checkInterval) {
@@ -141,6 +166,7 @@ final class UpdateController extends ChangeNotifier {
     await checkNow();
   }
 
+  @override
   Future<void> checkNow() async {
     if (_disposed || isBusy) return;
     _setStatus(UpdateStatus.checking);
@@ -169,6 +195,7 @@ final class UpdateController extends ChangeNotifier {
     }
   }
 
+  @override
   Future<void> downloadAndInstall() async {
     final update = _availableUpdate;
     if (_disposed || isBusy || update == null) return;

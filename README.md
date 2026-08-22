@@ -56,15 +56,18 @@ final updates = await UpdateController.production(
 await updates.start();
 ```
 
-Observe `UpdateController` as a `ChangeNotifier`. Show
+Expose the controller to application code as the `ReleaseUpdater` interface so
+tests can inject a lightweight fake without constructing platform services.
+Observe it as a `Listenable`. Show
 `availableUpdate`, `status`, `downloadProgress`, and `errorMessage` in the host
 application's own UI. Call `checkNow()` for an explicit check and
 `downloadAndInstall()` after user confirmation. If status becomes
 `permissionRequired`, Android has opened the app-specific system setting; call
 `downloadAndInstall()` again after the user returns.
 
-For tests, construct `UpdateController` directly and inject a `ReleaseService`,
-`ApkInstaller`, HTTP client, preferences, and private update directory.
+For controller-level tests, construct `UpdateController` directly and inject a
+`ReleaseService`, `ApkInstaller`, HTTP client, preferences, and private update
+directory. For host application tests, implement `ReleaseUpdater` with a fake.
 
 To exercise the real GitHub boundary without downloading an APK:
 
