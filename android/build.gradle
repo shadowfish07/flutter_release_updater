@@ -31,7 +31,7 @@ if (agpMajorVersion < 9) {
 
 android {
     namespace = "me.zqydev.flutter_release_updater"
-    compileSdk = 35
+    compileSdk = agpMajorVersion >= 9 ? 36 : 35
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -40,10 +40,10 @@ dependencies:
   flutter_release_updater:
     git:
       url: https://github.com/shadowfish07/flutter_release_updater.git
-      ref: v0.1.1
+      ref: v0.1.2
 ```
 
-Version `0.1.1` supports both the Kotlin Gradle Plugin used by Flutter 3.35 /
+Version `0.1.2` supports both the Kotlin Gradle Plugin used by Flutter 3.35 /
 AGP 8 hosts and built-in Kotlin used by Flutter 3.47 / AGP 9 hosts. Existing
 AGP 9 applications with an older lockfile should resolve
 `package_info_plus` 10.2.1 or newer; pinning `package_info_plus: ^10.2.1` in

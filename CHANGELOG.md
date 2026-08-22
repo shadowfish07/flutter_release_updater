@@ -1,3 +1,8 @@
+## 0.1.2
+
+- Compiles against Android API 36 in AGP 9 hosts so compatible transitive
+  plugins pass AAR metadata validation during a complete APK build.
+
 ## 0.1.1
 
 - Supports AGP 9 built-in Kotlin while retaining AGP 8 compatibility.
