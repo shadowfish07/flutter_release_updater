@@ -24,23 +24,22 @@ instead; that changes the workflow because the store owns download and install.
 The evaluated alternatives and primary Android/Xiaomi references are recorded
 in [`docs/android_install_permission.md`](docs/android_install_permission.md).
 
-## Use from this repository
+## Use as a dependency
 
 ```yaml
 dependencies:
   flutter_release_updater:
-    path: ../packages/flutter_release_updater
+    path: ../flutter_release_updater
 ```
 
-After the package is available on a shared Git branch, another project such as
-NextPlay can use the same source directly:
+After the standalone repository is available remotely, applications can pin a
+tag or commit directly:
 
 ```yaml
 dependencies:
   flutter_release_updater:
     git:
-      url: https://github.com/shadowfish07/gamebox.git
-      path: packages/flutter_release_updater
+      url: https://github.com/shadowfish07/flutter_release_updater.git
       ref: <commit-or-tag>
 ```
 

@@ -5,7 +5,7 @@
 .packages
 .pub/
 build/
-pubspec.lock
+/pubspec.lock
 
 # Android and Gradle generated files
 android/.gradle/
