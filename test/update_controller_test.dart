@@ -221,9 +221,8 @@ Future<UpdateController> _controller({
   installedVersion: installedVersion,
   releaseService: service,
   installer: installer,
-  downloadClient: client,
+  downloader: _FakeDownloader(client, directory),
   preferences: preferences ?? await SharedPreferences.getInstance(),
-  updateDirectory: directory,
   cacheKeyPrefix: 'example.update',
   downloadUserAgent: 'Example-update-download',
   now: now,
@@ -264,6 +263,61 @@ final class _FakeInstaller implements ApkInstaller {
   Future<InstallLaunchResult> launchInstaller(String apkPath) async {
     paths.add(apkPath);
     return result;
+  }
+}
+
+final class _FakeDownloader implements ApkDownloader {
+  _FakeDownloader(this.client, this.directory);
+
+  final http.Client client;
+  final Directory directory;
+  int _nextId = 1;
+  final _tasks = <int, ApkDownloadTask>{};
+
+  @override
+  Future<ApkDownloadTask> enqueueOrRecover({
+    required String url,
+    required String fileName,
+    required String userAgent,
+  }) async {
+    final request = http.Request('GET', Uri.parse(url));
+    request.headers['User-Agent'] = userAgent;
+    final response = await client.send(request);
+    if (response.statusCode != 200) {
+      return _remember(ApkDownloadState.failed, '');
+    }
+    final destination = File('${directory.path}/$fileName');
+    await destination.writeAsBytes(await response.stream.toBytes());
+    return _remember(ApkDownloadState.successful, destination.path);
+  }
+
+  @override
+  Future<ApkDownloadTask?> query(int id) async => _tasks[id];
+
+  @override
+  Future<ApkDownloadTask?> recover({
+    required String url,
+    required String fileName,
+  }) async => null;
+
+  @override
+  Future<void> remove(int id) async {
+    final task = _tasks.remove(id);
+    if (task != null && task.path.isNotEmpty) {
+      final file = File(task.path);
+      if (await file.exists()) await file.delete();
+    }
+  }
+
+  ApkDownloadTask _remember(ApkDownloadState state, String path) {
+    final task = ApkDownloadTask(
+      id: _nextId++,
+      state: state,
+      progress: state == ApkDownloadState.successful ? 1 : null,
+      path: path,
+    );
+    _tasks[task.id] = task;
+    return task;
   }
 }
 

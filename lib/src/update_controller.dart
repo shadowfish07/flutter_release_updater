@@ -6,10 +6,10 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'apk_installer.dart';
+import 'apk_downloader.dart';
 import 'app_update.dart';
 import 'github_release_service.dart';
 
@@ -45,18 +45,16 @@ final class UpdateController extends ChangeNotifier implements ReleaseUpdater {
     required this.installedVersion,
     required ReleaseService releaseService,
     required ApkInstaller installer,
-    required http.Client downloadClient,
+    required ApkDownloader downloader,
     required SharedPreferences preferences,
-    required Directory updateDirectory,
     required this.cacheKeyPrefix,
     required this.downloadUserAgent,
     DateTime Function()? now,
     this.checkInterval = const Duration(hours: 6),
   }) : _releaseService = releaseService,
        _installer = installer,
-       _downloadClient = downloadClient,
+       _downloader = downloader,
        _preferences = preferences,
-       _updateDirectory = updateDirectory,
        _now = now ?? DateTime.now {
     if (cacheKeyPrefix.trim().isEmpty) {
       throw ArgumentError.value(
@@ -85,9 +83,7 @@ final class UpdateController extends ChangeNotifier implements ReleaseUpdater {
   }) async {
     final packageInfo = await PackageInfo.fromPlatform();
     final preferences = await SharedPreferences.getInstance();
-    final supportDirectory = await getApplicationSupportDirectory();
     final releaseClient = http.Client();
-    final downloadClient = http.Client();
     return UpdateController(
       installedVersion: packageInfo.version,
       releaseService: GitHubReleaseService(
@@ -98,15 +94,12 @@ final class UpdateController extends ChangeNotifier implements ReleaseUpdater {
         apkAssetMatcher: apkAssetMatcher,
       ),
       installer: MethodChannelApkInstaller(),
-      downloadClient: downloadClient,
+      downloader: MethodChannelApkDownloader(),
       preferences: preferences,
-      updateDirectory: Directory(
-        '${supportDirectory.path}/flutter_release_updater',
-      ),
       cacheKeyPrefix: cacheKeyPrefix,
       downloadUserAgent: userAgent,
       checkInterval: checkInterval,
-    ).._ownedClients = [releaseClient, downloadClient];
+    ).._ownedClients = [releaseClient];
   }
 
   @override
@@ -116,9 +109,8 @@ final class UpdateController extends ChangeNotifier implements ReleaseUpdater {
   final Duration checkInterval;
   final ReleaseService _releaseService;
   final ApkInstaller _installer;
-  final http.Client _downloadClient;
+  final ApkDownloader _downloader;
   final SharedPreferences _preferences;
-  final Directory _updateDirectory;
   final DateTime Function() _now;
 
   List<http.Client> _ownedClients = const [];
@@ -128,6 +120,7 @@ final class UpdateController extends ChangeNotifier implements ReleaseUpdater {
   String _errorMessage = '';
   double? _downloadProgress;
   String? _downloadedApkPath;
+  int? _downloadTaskId;
   bool _started = false;
   bool _disposed = false;
 
@@ -154,6 +147,7 @@ final class UpdateController extends ChangeNotifier implements ReleaseUpdater {
     _started = true;
     _restoreCache();
     notifyListeners();
+    await _restorePendingDownload();
     await checkIfDue();
   }
 
@@ -179,6 +173,7 @@ final class UpdateController extends ChangeNotifier implements ReleaseUpdater {
       _availableUpdate = result.update;
       _errorMessage = '';
       _downloadedApkPath = null;
+      _downloadTaskId = null;
       if (result.update == null) {
         await _removeCachedUpdate();
         _setStatus(UpdateStatus.upToDate);
@@ -205,76 +200,82 @@ final class UpdateController extends ChangeNotifier implements ReleaseUpdater {
       return;
     }
 
-    _downloadProgress = 0;
     _setStatus(UpdateStatus.downloading);
-    File? partial;
     try {
-      await _updateDirectory.create(recursive: true);
-      partial = File('${_updateDirectory.path}/${update.apkName}.part');
-      final completed = File('${_updateDirectory.path}/${update.apkName}');
-      await _deleteIfPresent(partial);
-      await _deleteIfPresent(completed);
-
-      final request = http.Request('GET', Uri.parse(update.apkUrl));
-      request.headers['User-Agent'] = downloadUserAgent;
-      final response = await _downloadClient
-          .send(request)
-          .timeout(const Duration(seconds: 20));
-      if (response.statusCode != 200) {
-        throw const UpdateDownloadException('APK 下载失败');
-      }
-      final sink = partial.openWrite();
-      var received = 0;
-      var lastReported = 0.0;
-      try {
-        await for (final chunk in response.stream.timeout(
-          const Duration(seconds: 30),
-        )) {
-          sink.add(chunk);
-          received += chunk.length;
-          final total = response.contentLength;
-          if (total != null && total > 0) {
-            final progress = (received / total).clamp(0.0, 1.0);
-            if (progress - lastReported >= 0.01 || progress == 1) {
-              lastReported = progress;
-              _downloadProgress = progress;
-              if (!_disposed) notifyListeners();
-            }
-          }
-        }
-      } finally {
-        await sink.close();
-      }
-      if (received == 0) {
-        throw const UpdateDownloadException('下载的 APK 为空');
-      }
-      final digest = await sha256.bind(partial.openRead()).first;
-      if (digest.toString() != update.sha256) {
-        await _deleteIfPresent(partial);
-        throw const UpdateDownloadException('APK 校验失败，请重新下载');
-      }
-      await partial.rename(completed.path);
-      _downloadedApkPath = completed.path;
-      _downloadProgress = 1;
-      await _launchInstaller(completed.path);
+      final task = await _downloader.enqueueOrRecover(
+        url: update.apkUrl,
+        fileName: update.apkName,
+        userAgent: downloadUserAgent,
+      );
+      _downloadTaskId = task.id;
+      await _completeDownload(task, update);
     } on UpdateDownloadException catch (error) {
-      await _deleteIfPresent(partial);
       _fail(error.message);
-    } on TimeoutException {
-      await _deleteIfPresent(partial);
-      _fail('APK 下载超时，请检查网络后重试');
+    } on ApkDownloadException {
+      _fail('无法启动系统下载服务');
     } on Object {
-      await _deleteIfPresent(partial);
       _fail('无法下载或安装更新');
     }
   }
 
-  Future<void> _deleteIfPresent(File? file) async {
-    if (file == null) return;
+  Future<void> _restorePendingDownload() async {
+    final update = _availableUpdate;
+    if (update == null || _disposed) return;
     try {
-      if (await file.exists()) await file.delete();
-    } on FileSystemException {
-      // A later retry overwrites the same private temporary path.
+      final task = await _downloader.recover(
+        url: update.apkUrl,
+        fileName: update.apkName,
+      );
+      if (task == null) return;
+      _downloadTaskId = task.id;
+      await _completeDownload(task, update);
+    } on ApkDownloadException {
+      // A host can still show its cached update and let the user retry later.
+    } on UpdateDownloadException catch (error) {
+      _fail(error.message);
+    } on Object {
+      _fail('无法恢复更新下载');
+    }
+  }
+
+  Future<void> _completeDownload(ApkDownloadTask task, AppUpdate update) async {
+    var current = task;
+    while (!_disposed && current.state == ApkDownloadState.running) {
+      _downloadProgress = current.progress;
+      _setStatus(UpdateStatus.downloading);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      final next = await _downloader.query(current.id);
+      if (next == null) {
+        throw const UpdateDownloadException('APK 下载任务已丢失');
+      }
+      current = next;
+    }
+    if (_disposed) return;
+    if (current.state == ApkDownloadState.failed || current.path.isEmpty) {
+      await _removeDownload(current.id);
+      throw const UpdateDownloadException('APK 下载失败');
+    }
+    final completed = File(current.path);
+    if (!await completed.exists() || await completed.length() == 0) {
+      await _removeDownload(current.id);
+      throw const UpdateDownloadException('下载的 APK 为空');
+    }
+    final digest = await sha256.bind(completed.openRead()).first;
+    if (digest.toString() != update.sha256) {
+      await _removeDownload(current.id);
+      throw const UpdateDownloadException('APK 校验失败，请重新下载');
+    }
+    _downloadedApkPath = completed.path;
+    _downloadProgress = 1;
+    await _launchInstaller(completed.path);
+  }
+
+  Future<void> _removeDownload(int id) async {
+    if (_downloadTaskId == id) _downloadTaskId = null;
+    try {
+      await _downloader.remove(id);
+    } on ApkDownloadException {
+      // The failed record is harmless and the system will clean it up.
     }
   }
 

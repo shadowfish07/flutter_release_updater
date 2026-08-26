@@ -12,11 +12,13 @@ class FlutterReleaseUpdaterPlugin :
     MethodChannel.MethodCallHandler,
     ActivityAware {
     private lateinit var channel: MethodChannel
+    private lateinit var downloader: ApkDownloadManager
     private var activity: Activity? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         channel = MethodChannel(binding.binaryMessenger, CHANNEL_NAME)
         channel.setMethodCallHandler(this)
+        downloader = ApkDownloadManager(binding.applicationContext)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -40,10 +42,17 @@ class FlutterReleaseUpdaterPlugin :
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        if (call.method != "installApk") {
-            result.notImplemented()
-            return
+        when (call.method) {
+            "installApk" -> installApk(call, result)
+            "enqueueDownload" -> enqueueDownload(call, result)
+            "queryDownload" -> queryDownload(call, result)
+            "recoverDownload" -> recoverDownload(call, result)
+            "removeDownload" -> removeDownload(call, result)
+            else -> result.notImplemented()
         }
+    }
+
+    private fun installApk(call: MethodCall, result: MethodChannel.Result) {
         val path = call.argument<String>("path")
         if (path.isNullOrBlank()) {
             result.error(INVALID_ARGUMENTS_CODE, INVALID_ARGUMENTS_MESSAGE, null)
@@ -69,6 +78,61 @@ class FlutterReleaseUpdaterPlugin :
         }
     }
 
+    private fun enqueueDownload(call: MethodCall, result: MethodChannel.Result) {
+        val url = call.argument<String>("url")
+        val fileName = call.argument<String>("fileName")
+        val userAgent = call.argument<String>("userAgent")
+        if (url.isNullOrBlank() || fileName.isNullOrBlank() || userAgent.isNullOrBlank()) {
+            result.error(INVALID_ARGUMENTS_CODE, "Invalid download arguments.", null)
+            return
+        }
+        try {
+            result.success(downloadTaskToMap(downloader.enqueueOrRecover(url, fileName, userAgent)))
+        } catch (_: SecurityException) {
+            result.error(DOWNLOAD_UNAVAILABLE_CODE, "Unable to start system download.", null)
+        }
+    }
+
+    private fun queryDownload(call: MethodCall, result: MethodChannel.Result) {
+        val id = call.argument<Number>("id")?.toLong()
+        if (id == null || id < 0) {
+            result.error(INVALID_ARGUMENTS_CODE, "Invalid download id.", null)
+            return
+        }
+        result.success(downloader.query(id)?.let(::downloadTaskToMap))
+    }
+
+    private fun recoverDownload(call: MethodCall, result: MethodChannel.Result) {
+        val url = call.argument<String>("url")
+        val fileName = call.argument<String>("fileName")
+        if (url.isNullOrBlank() || fileName.isNullOrBlank()) {
+            result.error(INVALID_ARGUMENTS_CODE, "Invalid download arguments.", null)
+            return
+        }
+        result.success(downloader.recover(url, fileName)?.let(::downloadTaskToMap))
+    }
+
+    private fun removeDownload(call: MethodCall, result: MethodChannel.Result) {
+        val id = call.argument<Number>("id")?.toLong()
+        if (id == null || id < 0) {
+            result.error(INVALID_ARGUMENTS_CODE, "Invalid download id.", null)
+            return
+        }
+        downloader.remove(id)
+        result.success(null)
+    }
+
+    private fun downloadTaskToMap(task: ApkDownloadTask) = mapOf(
+        "id" to task.id,
+        "state" to when (task.state) {
+            ApkDownloadState.RUNNING -> "running"
+            ApkDownloadState.SUCCESSFUL -> "successful"
+            ApkDownloadState.FAILED -> "failed"
+        },
+        "progress" to task.progress,
+        "path" to task.path,
+    )
+
     private companion object {
         const val CHANNEL_NAME = "me.zqydev.flutter_release_updater/app_updater"
         const val INVALID_ARGUMENTS_CODE = "invalid_arguments"
@@ -79,5 +143,6 @@ class FlutterReleaseUpdaterPlugin :
         const val INVALID_APK_MESSAGE = "Invalid or incompatible update package."
         const val INSTALLER_UNAVAILABLE_CODE = "installer_unavailable"
         const val INSTALLER_UNAVAILABLE_MESSAGE = "Unable to open package installer."
+        const val DOWNLOAD_UNAVAILABLE_CODE = "download_unavailable"
     }
 }

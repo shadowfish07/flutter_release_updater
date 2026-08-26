@@ -1,6 +1,6 @@
 name: flutter_release_updater
 description: Reusable GitHub Release APK updater for Android Flutter applications.
-version: 0.1.2
+version: 0.2.0
 publish_to: none
 
 environment:

@@ -6,7 +6,8 @@ APK files on GitHub Releases. The package is UI-independent and provides:
 - semantic-version checks against `releases/latest`, with a configurable cache;
 - APK selection plus a required SHA-256 from GitHub's asset digest or
   `checksums.txt`;
-- streaming download into application-private storage;
+- Android system-managed download that continues through locking, backgrounding,
+  and Flutter process recreation;
 - package name, version code, and signing-certificate checks on Android;
 - handoff to Android's system package installer and explicit handling of the
   per-app "install unknown apps" setting.
@@ -40,10 +41,10 @@ dependencies:
   flutter_release_updater:
     git:
       url: https://github.com/shadowfish07/flutter_release_updater.git
-      ref: v0.1.2
+      ref: v0.2.0
 ```
 
-Version `0.1.2` supports both the Kotlin Gradle Plugin used by Flutter 3.35 /
+Version `0.2.0` supports both the Kotlin Gradle Plugin used by Flutter 3.35 /
 AGP 8 hosts and built-in Kotlin used by Flutter 3.47 / AGP 9 hosts. Existing
 AGP 9 applications with an older lockfile should resolve
 `package_info_plus` 10.2.1 or newer; pinning `package_info_plus: ^10.2.1` in
@@ -71,9 +72,14 @@ application's own UI. Call `checkNow()` for an explicit check and
 `permissionRequired`, Android has opened the app-specific system setting; call
 `downloadAndInstall()` again after the user returns.
 
+On Android, an accepted update is handed to the operating system's download
+manager. It continues while the app is locked, backgrounded, or recreated; on
+the next app launch the controller reconnects to that task before verifying its
+SHA-256 and opening the installer.
+
 For controller-level tests, construct `UpdateController` directly and inject a
-`ReleaseService`, `ApkInstaller`, HTTP client, preferences, and private update
-directory. For host application tests, implement `ReleaseUpdater` with a fake.
+`ReleaseService`, `ApkInstaller`, `ApkDownloader`, preferences, and a fake
+clock. For host application tests, implement `ReleaseUpdater` with a fake.
 
 To exercise the real GitHub boundary without downloading an APK:
 
